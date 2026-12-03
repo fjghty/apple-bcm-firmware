@@ -5,6 +5,7 @@ import hashlib
 import io
 import os
 import pathlib
+import shutil
 import subprocess
 import tarfile
 import tempfile
@@ -35,11 +36,12 @@ def main():
 
         outputs = [
             work / f"build-{index}" / "apple-bcm-firmware-14.0-1-any.pkg.tar.zst"
-            for index in (1, 2)
+            for index in (1, 2, 3)
         ]
         environment = os.environ.copy()
         for output in outputs:
             output.parent.mkdir()
+        for output in outputs[:2]:
             subprocess.run(
                 [
                     str(ROOT / "build-firmware.sh"),
@@ -52,8 +54,40 @@ def main():
                 env=environment,
                 check=True,
             )
-        first, second = outputs
+
+        fake_bin = work / "mock-bin"
+        fake_bin.mkdir()
+        fake_7z = fake_bin / "7z"
+        fake_7z.write_text(
+            "#!/usr/bin/env python3\n"
+            "import pathlib, shutil, sys\n"
+            "output = next(arg[2:] for arg in sys.argv if arg.startswith('-o'))\n"
+            "target = pathlib.Path(output) / 'macOS Base System/usr/share/firmware'\n"
+            f"shutil.copytree({str(source)!r}, target)\n"
+            "print('ERROR: Dangerous symbolic link path was ignored : /System/test')\n"
+            "raise SystemExit(2)\n",
+            encoding="utf-8",
+        )
+        fake_7z.chmod(0o755)
+        dmg = work / "synthetic.dmg"
+        dmg.write_bytes(b"synthetic test input")
+        environment["PATH"] = str(fake_bin) + os.pathsep + environment["PATH"]
+        subprocess.run(
+            [
+                str(ROOT / "build-firmware.sh"),
+                "--dmg",
+                str(dmg),
+                "--output",
+                str(outputs[2]),
+            ],
+            cwd=ROOT,
+            env=environment,
+            check=True,
+        )
+
+        first, second, recovery_build = outputs
         assert first.read_bytes() == second.read_bytes()
+        assert first.read_bytes() == recovery_build.read_bytes()
         assert first.stat().st_size > 1048576
         checksum = pathlib.Path(str(first) + ".sha256")
         sums = first.parent / "SHA256SUMS"

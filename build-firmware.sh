@@ -131,8 +131,24 @@ if [[ -n "$DMG" ]]; then
   EXTRACT_DIR="$WORK/recovery"
   mkdir -p "$EXTRACT_DIR"
   printf 'Extracting Recovery DMG with 7-Zip...\n'
-  7z x -y "$DMG" "-o$EXTRACT_DIR" >/dev/null ||
-    die "7-Zip could not extract the Recovery image: $DMG"
+  EXTRACT_LOG="$WORK/7z-extract.log"
+  set +e
+  7z x -y "$DMG" "-o$EXTRACT_DIR" >"$EXTRACT_LOG" 2>&1
+  EXTRACT_STATUS=$?
+  set -e
+  if ((EXTRACT_STATUS != 0)); then
+    if grep -E '^ERROR:' "$EXTRACT_LOG" |
+      grep -Ev '^ERROR: Dangerous (symbolic )?link path was ignored :' |
+      grep -q .; then
+      cat "$EXTRACT_LOG" >&2
+      die "7-Zip reported extraction errors for the Recovery image: $DMG"
+    fi
+    if ! grep -Eq '^ERROR: Dangerous (symbolic )?link path was ignored :' "$EXTRACT_LOG"; then
+      cat "$EXTRACT_LOG" >&2
+      die "7-Zip could not extract the Recovery image: $DMG"
+    fi
+    printf 'Warning: 7-Zip skipped unsafe macOS system links; checking firmware tree.\n' >&2
+  fi
   SOURCE="$(find_firmware_root "$EXTRACT_DIR")" ||
     die "Recovery image contains no usr/share/firmware/wifi tree"
 fi
