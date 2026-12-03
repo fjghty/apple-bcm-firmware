@@ -309,9 +309,15 @@ class FWPackage(object):
 
 	def add_file(self, name, data):
 		ti = tarfile.TarInfo(name)
+		ti.uid = 0
+		ti.gid = 0
+		ti.uname = ""
+		ti.gname = ""
+		ti.mtime = 0
+		ti.mode = 0o644
 		fd = None
 		if data.sha in self.hashes:
-			ti.type = tarfile.LNKTYPE
+			ti.type = tarfile.SYMTYPE
 			ti.linkname = self.hashes[data.sha]
 			self.manifest.append(f"LINK {name} {ti.linkname}")
 		else:
@@ -333,18 +339,26 @@ class FWPackage(object):
 			for i in self.manifest:
 				fd.write(i + "\n")
 
-	def __del__(self):
-		self.tarfile.close()
-
 logging.getLogger().setLevel(logging.WARNING if (len(sys.argv) >= 4 and sys.argv[3] == "-v") else logging.ERROR)
 
+if len(sys.argv) < 3:
+	raise SystemExit("usage: rename_firmware.py FIRMWARE_ROOT OUTPUT.tar")
+source = Path(sys.argv[1]).resolve()
+if not (source / "wifi").is_dir():
+	raise SystemExit(f"ERROR: firmware source does not contain wifi/: {source}")
+
 pkg = FWPackage(sys.argv[2])
-wifi_col = WiFiFWCollection(sys.argv[1]+"/wifi")
-pkg.add_files(sorted(wifi_col.files()))
-if not Path(sys.argv[1] + "/bluetooth").exists():
+wifi_col = WiFiFWCollection(str(source / "wifi"))
+wifi_files = sorted(wifi_col.files())
+if not wifi_files:
+	pkg.close()
+	Path(sys.argv[2]).unlink(missing_ok=True)
+	raise SystemExit("ERROR: no supported Broadcom Wi-Fi firmware was found")
+pkg.add_files(wifi_files)
+if not (source / "bluetooth").is_dir():
 	log.warning("\nBluetooth firmware missing.\n\nThe source of the firmware is likely macOS Big Sur or earlier. Therefore, only Wi-Fi firmware shall be extracted.\nBluetooth firmware is needed only for MacBookPro15,4, MacBookPro16,3 and MacBookAir9,1. So, you can ignore this message if you do not have these Macs.\n")
 else:
-	bt_col = BluetoothFWCollection(sys.argv[1]+"/bluetooth")
+	bt_col = BluetoothFWCollection(str(source / "bluetooth"))
 	pkg.add_files(sorted(bt_col.files()))
 pkg.save_manifest(str(Path(sys.argv[2]).with_suffix(".manifest.txt")))
 pkg.close()

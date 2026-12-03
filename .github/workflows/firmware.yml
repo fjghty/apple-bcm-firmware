@@ -1,0 +1,49 @@
+name: Firmware package checks
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  synthetic-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install archive tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes zstd
+      - name: Exercise build and manifest verification
+        run: python3 tests/test_build.py
+
+  release-package:
+    if: >-
+      github.event_name == 'release' ||
+      github.event_name == 'workflow_dispatch' ||
+      startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install archive tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes zstd
+      - name: Require and verify distributable package
+        run: |
+          archive=dist/apple-bcm-firmware-14.0-1-any.pkg.tar.zst
+          test -s "$archive" || {
+            echo "::error::Release archive is missing: $archive"
+            exit 1
+          }
+          python3 scripts/verify_firmware.py \
+            --archive "$archive" \
+            --manifest dist/apple-bcm-firmware.manifest.txt \
+            --file-list dist/manifest.txt \
+            --checksum "$archive.sha256" \
+            --sha256sums dist/SHA256SUMS
